@@ -58,7 +58,7 @@ public sealed class DecayService
 
         if (toArchive.Count > 0)
         {
-            await store.ArchiveManyAsync(toArchive, ct);
+            await store.ArchiveManyAsync(toArchive, ArchiveReasons.Decayed, ct);
             logger.LogInformation("Archived {Count} memories due to decay", toArchive.Count);
         }
     }

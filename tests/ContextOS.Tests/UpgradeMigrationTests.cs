@@ -72,6 +72,43 @@ public sealed class UpgradeMigrationTests
         finally { TryDelete(dbPath); }
     }
 
+    /// <summary>
+    /// Opening a version 5 database adds archive_reason. Rows archived before
+    /// the column existed keep a NULL reason and stay archived.
+    /// </summary>
+    [Fact]
+    public async Task Upgrade_FromVersion5_AddsArchiveReason_LeavesOldArchivedRowsNull()
+    {
+        string dbPath = TempDbPath();
+        try
+        {
+            await using (var conn = new SqliteConnection($"Data Source={dbPath}"))
+            {
+                await conn.OpenAsync();
+                foreach (string sql in Migrations.V1) await ExecAsync(conn, sql);
+                foreach (string sql in Migrations.V2) await ExecAsync(conn, sql);
+                foreach (string sql in Migrations.V3) await ExecAsync(conn, sql);
+                await ExecAsync(conn, "PRAGMA user_version = 5");
+            }
+            string id = await InsertArchivedMemoryAtVersion4Async(dbPath, Workspace,
+                content: "archived before archive_reason existed");
+            SqliteConnection.ClearAllPools();
+
+            await using SqliteStore store = await SqliteStore.OpenAsync(dbPath);
+
+            using (var cmd = store.Connection.CreateCommand())
+            {
+                cmd.CommandText = "PRAGMA user_version";
+                Assert.Equal(6L, (long)(await cmd.ExecuteScalarAsync())!);
+            }
+            Memory? row = await store.GetMemoryByIdAsync(id);
+            Assert.NotNull(row);
+            Assert.NotNull(row.ArchivedAt);
+            Assert.Null(row.ArchiveReason);
+        }
+        finally { SqliteConnection.ClearAllPools(); TryDelete(dbPath); }
+    }
+
     // -------------------------------------------------------------------------
     // Helpers: construct historical schemas directly, bypassing the current
     // migration pipeline, so the "upgrade" path is actually exercised.

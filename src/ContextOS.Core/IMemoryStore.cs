@@ -42,6 +42,9 @@ public interface IMemoryStore
     /// <summary>Returns all non-archived memories across the store, regardless of workspace.</summary>
     Task<IReadOnlyList<Memory>> ListAllActiveMemoriesAsync(CancellationToken ct = default);
 
-    /// <summary>Sets <c>archived_at</c> to now for each memory ID in <paramref name="ids"/>.</summary>
-    Task ArchiveManyAsync(IReadOnlyList<string> ids, CancellationToken ct = default);
+    /// <summary>
+    /// Sets <c>archived_at</c> to now and <c>archive_reason</c> to <paramref name="reason"/>
+    /// for each memory ID in <paramref name="ids"/>. Use an <see cref="ArchiveReasons"/> value.
+    /// </summary>
+    Task ArchiveManyAsync(IReadOnlyList<string> ids, string reason, CancellationToken ct = default);
 }

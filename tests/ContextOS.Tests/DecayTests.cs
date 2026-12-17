@@ -94,6 +94,21 @@ public sealed class DecayTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Decay_SetsArchiveReasonDecayed()
+    {
+        SqliteStore store = await Store();
+        await store.UpsertWorkspaceAsync(TestWorkspace("ws-reason"));
+        Memory m = await store.AddMemoryAsync("ws-reason", MemoryTypes.Note, "old never recalled");
+        await SetCreatedAt(store.Connection, m.Id, 91);
+
+        await MakeDecayService(globalDecayDays: 90).RunDecayPassAsync(store, Logger);
+
+        Memory? after = await store.GetMemoryByIdAsync(m.Id);
+        Assert.NotNull(after);
+        Assert.Equal(ArchiveReasons.Decayed, after.ArchiveReason);
+    }
+
+    [Fact]
     public async Task Memory_created_200_days_ago_recalled_5_days_ago_is_not_archived()
     {
         SqliteStore store = await Store();

@@ -8,6 +8,7 @@ namespace ContextOS.Storage;
 //   3 — embedding BLOB column on memories (v1 vector storage strategy)
 //   4 — decay tracking columns (last_recalled_at, decay_days); backfills existing rows
 //   5 — repair for v0.2.0 upgrade: restores memories decay-archived due to NULL last_recalled_at
+//   6 — archive_reason column (decayed, forgotten, superseded); existing archived rows stay NULL
 //
 // MigrateAsync jumps from 1 directly to 3, leaving slot 2 vacant. This avoids
 // misapplying the embedding migration to any database that was at version 2
@@ -108,4 +109,12 @@ internal static class Migrations
         "UPDATE memories SET archived_at = NULL, " +
         "last_recalled_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') " +
         "WHERE archived_at IS NOT NULL AND last_recalled_at IS NULL";
+
+    // Version 6: why a row was archived. Nullable, no backfill: rows archived
+    // before this version keep NULL. Repair or un-archive migrations must skip
+    // rows whose reason is 'forgotten' or 'superseded'.
+    internal static readonly string[] V6ArchiveReason =
+    [
+        "ALTER TABLE memories ADD COLUMN archive_reason TEXT",
+    ];
 }

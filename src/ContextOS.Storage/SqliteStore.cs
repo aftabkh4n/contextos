@@ -73,6 +73,8 @@ public sealed class SqliteStore : IMemoryStore, IAsyncDisposable
             await ApplyAsync(Migrations.V3, 4, ct);
         if (version < 5)
             await ApplyRepairV4Async(ct);
+        if (version < 6)
+            await ApplyAsync(Migrations.V6ArchiveReason, 6, ct);
     }
 
     // Version 5 restores rows that the broken v0.2.0 decay pass archived because
@@ -196,7 +198,7 @@ public sealed class SqliteStore : IMemoryStore, IAsyncDisposable
         using var cmd = _conn.CreateCommand();
         cmd.CommandText = """
             SELECT id, workspace_id, type, content, source, tags, importance, created_at, archived_at,
-                   last_recalled_at, decay_days
+                   last_recalled_at, decay_days, archive_reason
             FROM memories WHERE id = @id
             """;
         cmd.Parameters.AddWithValue("@id", id);
@@ -216,7 +218,7 @@ public sealed class SqliteStore : IMemoryStore, IAsyncDisposable
         using var cmd = _conn.CreateCommand();
         cmd.CommandText = """
             SELECT id, workspace_id, type, content, source, tags, importance, created_at, archived_at,
-                   last_recalled_at, decay_days
+                   last_recalled_at, decay_days, archive_reason
             FROM memories
             WHERE workspace_id = @workspaceId
               AND (@type IS NULL OR type = @type)
@@ -244,7 +246,7 @@ public sealed class SqliteStore : IMemoryStore, IAsyncDisposable
         using var cmd = _conn.CreateCommand();
         cmd.CommandText = """
             SELECT id, workspace_id, type, content, source, tags, importance, created_at, archived_at,
-                   last_recalled_at, decay_days
+                   last_recalled_at, decay_days, archive_reason
             FROM memories
             WHERE archived_at IS NULL
             """;
@@ -257,13 +259,14 @@ public sealed class SqliteStore : IMemoryStore, IAsyncDisposable
     }
 
     /// <inheritdoc/>
-    public async Task ArchiveManyAsync(IReadOnlyList<string> ids, CancellationToken ct = default)
+    public async Task ArchiveManyAsync(IReadOnlyList<string> ids, string reason, CancellationToken ct = default)
     {
         if (ids.Count == 0) return;
 
         string placeholders = string.Join(", ", ids.Select((_, i) => $"@id{i}"));
         using var cmd = _conn.CreateCommand();
-        cmd.CommandText = $"UPDATE memories SET archived_at = @now WHERE id IN ({placeholders})";
+        cmd.CommandText = $"UPDATE memories SET archived_at = @now, archive_reason = @reason WHERE id IN ({placeholders})";
+        cmd.Parameters.AddWithValue("@reason", reason);
         cmd.Parameters.AddWithValue("@now", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         for (int i = 0; i < ids.Count; i++)
             cmd.Parameters.AddWithValue($"@id{i}", ids[i]);
@@ -412,7 +415,8 @@ public sealed class SqliteStore : IMemoryStore, IAsyncDisposable
             r.GetInt64(7),
             r.IsDBNull(8) ? null : r.GetInt64(8),
             r.IsDBNull(9) ? null : DateTimeOffset.Parse(r.GetString(9), null, System.Globalization.DateTimeStyles.RoundtripKind),
-            r.GetInt32(10));
+            r.GetInt32(10),
+            r.IsDBNull(11) ? null : r.GetString(11));
 
     private async Task RunAsync(string sql, CancellationToken ct)
     {

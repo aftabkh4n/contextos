@@ -142,7 +142,7 @@ public sealed class ToolErrorHandlingTests
         public Task<IReadOnlyList<Memory>> ListAllActiveMemoriesAsync(CancellationToken ct = default)
             => Task.FromResult<IReadOnlyList<Memory>>(Array.Empty<Memory>());
 
-        public Task ArchiveManyAsync(IReadOnlyList<string> ids, CancellationToken ct = default)
+        public Task ArchiveManyAsync(IReadOnlyList<string> ids, string reason, CancellationToken ct = default)
             => Task.CompletedTask;
     }
 
