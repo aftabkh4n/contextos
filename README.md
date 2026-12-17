@@ -6,6 +6,8 @@ and gotchas once; the agent already knows them next time you open a project.
 
 Apache 2.0. Single binary. No cloud, no auth, no Postgres.
 
+[![aftabkh4n/contextos MCP server](https://glama.ai/mcp/servers/aftabkh4n/contextos/badges/score.svg)](https://glama.ai/mcp/servers/aftabkh4n/contextos)
+
 ---
 
 ## How it works
