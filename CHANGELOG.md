@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+---
+
+## v0.2.6 -- 2026-12-17
+
 ### Added
 - `forget` tool. It archives a memory that is wrong or outdated, so recall,
   `context` and session start stop showing it. The row stays in the local
