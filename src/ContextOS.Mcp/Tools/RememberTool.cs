@@ -31,6 +31,9 @@ public sealed class RememberTool(IMemoryStore store, WorkspaceContext ws, ILogge
             throw new ArgumentException($"type must be one of: note, decision, gotcha, todo, skill. Got: {type}");
         if (importance < 0.0 || importance > 1.0)
             throw new ArgumentException($"importance must be between 0.0 and 1.0. Got: {importance}");
+        // Some clients send "" for optional strings; treat blank as no supersedes.
+        if (string.IsNullOrWhiteSpace(supersedes))
+            supersedes = null;
         Memory? old = supersedes is null
             ? null
             : await ForgetTool.LoadActiveAsync(store, ws.WorkspaceId, supersedes, ct);

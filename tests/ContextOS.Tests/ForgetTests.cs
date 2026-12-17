@@ -146,6 +146,23 @@ public sealed class ForgetTests : IAsyncLifetime
         Assert.DoesNotContain("100 per minute", blob);
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task Remember_BlankSupersedes_IsTreatedAsNone(string supersedes)
+    {
+        Memory other = await _store.AddMemoryAsync(Ws, MemoryTypes.Note, "unrelated fact");
+
+        string result = await MakeRemember().RememberAsync("new fact", supersedes: supersedes);
+
+        using JsonDocument doc = JsonDocument.Parse(result);
+        Memory? created = await _store.GetMemoryByIdAsync(doc.RootElement.GetProperty("id").GetString()!);
+        Assert.NotNull(created);
+        Assert.Null(created.ArchivedAt);
+        Assert.DoesNotContain("replaces", doc.RootElement.GetProperty("message").GetString());
+        Assert.Null((await _store.GetMemoryByIdAsync(other.Id))!.ArchivedAt);
+    }
+
     [Fact]
     public async Task Remember_SupersedesUnknownId_StoresNothing()
     {

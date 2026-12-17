@@ -101,10 +101,14 @@ internal static class Migrations
     ];
 
     // Version 5: repair for databases that already ran the broken V3 and had rows
-    // archived by the first v0.2.0 decay pass. There is no manual archive tool,
-    // so any archived row with NULL last_recalled_at was archived by decay. Restore
-    // and reset the recall clock. Executed via SqliteStore so the affected count
-    // can be logged.
+    // archived by the first v0.2.0 decay pass. When this ran there was no manual
+    // archive tool, so any archived row with NULL last_recalled_at was archived by
+    // decay. Restore and reset the recall clock. Executed via SqliteStore so the
+    // affected count can be logged. It runs once per database, before version 6.
+    // Since version 6, forget and remember's supersedes also archive memories and
+    // record why in archive_reason. Do not reuse this query: any future repair or
+    // un-archive migration must skip rows where archive_reason is 'forgotten' or
+    // 'superseded' (see DECISIONS.md).
     internal const string V4RepairSql =
         "UPDATE memories SET archived_at = NULL, " +
         "last_recalled_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') " +

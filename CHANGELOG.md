@@ -9,7 +9,7 @@
   ids return a clear error.
 - `remember` takes an optional `supersedes` id. The new memory is stored
   and the old one archived in one SQLite transaction, so a failure keeps
-  neither change.
+  neither change. A blank `supersedes` is treated as not set.
 - Memories now record why they were archived (`archive_reason`: decayed,
   forgotten or superseded). Memories archived before this release keep an
   empty reason. The database moves to schema version 6.
