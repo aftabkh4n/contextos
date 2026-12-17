@@ -1,13 +1,23 @@
 version: 2
 updates:
   # Keeps the SHA-pinned actions in .github/workflows up to date.
+  # All action bumps arrive as one PR.
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    groups:
+      github-actions:
+        patterns:
+          - "*"
 
+  # All NuGet bumps arrive as one PR, so they are built and tested together.
   - package-ecosystem: nuget
     directory: /
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    groups:
+      nuget:
+        patterns:
+          - "*"
