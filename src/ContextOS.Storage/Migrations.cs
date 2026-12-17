@@ -8,6 +8,7 @@ namespace ContextOS.Storage;
 //   3 — embedding BLOB column on memories (v1 vector storage strategy)
 //   4 — decay tracking columns (last_recalled_at, decay_days); backfills existing rows
 //   5 — repair for v0.2.0 upgrade: restores memories decay-archived due to NULL last_recalled_at
+//   6 — archive_reason column (decayed, forgotten, superseded); existing archived rows stay NULL
 //
 // MigrateAsync jumps from 1 directly to 3, leaving slot 2 vacant. This avoids
 // misapplying the embedding migration to any database that was at version 2
@@ -100,12 +101,24 @@ internal static class Migrations
     ];
 
     // Version 5: repair for databases that already ran the broken V3 and had rows
-    // archived by the first v0.2.0 decay pass. There is no manual archive tool,
-    // so any archived row with NULL last_recalled_at was archived by decay. Restore
-    // and reset the recall clock. Executed via SqliteStore so the affected count
-    // can be logged.
+    // archived by the first v0.2.0 decay pass. When this ran there was no manual
+    // archive tool, so any archived row with NULL last_recalled_at was archived by
+    // decay. Restore and reset the recall clock. Executed via SqliteStore so the
+    // affected count can be logged. It runs once per database, before version 6.
+    // Since version 6, forget and remember's supersedes also archive memories and
+    // record why in archive_reason. Do not reuse this query: any future repair or
+    // un-archive migration must skip rows where archive_reason is 'forgotten' or
+    // 'superseded' (see DECISIONS.md).
     internal const string V4RepairSql =
         "UPDATE memories SET archived_at = NULL, " +
         "last_recalled_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') " +
         "WHERE archived_at IS NOT NULL AND last_recalled_at IS NULL";
+
+    // Version 6: why a row was archived. Nullable, no backfill: rows archived
+    // before this version keep NULL. Repair or un-archive migrations must skip
+    // rows whose reason is 'forgotten' or 'superseded'.
+    internal static readonly string[] V6ArchiveReason =
+    [
+        "ALTER TABLE memories ADD COLUMN archive_reason TEXT",
+    ];
 }

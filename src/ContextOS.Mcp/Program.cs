@@ -208,6 +208,8 @@ builder.Services.AddSingleton<IMemoryStore>(store);
 builder.Services.AddSingleton<ISearch>(search);
 builder.Services.AddSingleton<IGitProbe>(gitProbeService);
 
+var toolCallGate = new SemaphoreSlim(1, 1);
+
 builder.Services.AddMcpServer(options =>
     {
         options.ServerInfo = new Implementation { Name = "ContextOS", Version = version };
@@ -216,8 +218,18 @@ builder.Services.AddMcpServer(options =>
     .WithStdioServerTransport()
     .WithTools<RememberTool>()
     .WithTools<RememberSkillTool>()
+    .WithTools<ForgetTool>()
     .WithTools<RecallTool>()
-    .WithTools<ContextTool>();
+    .WithTools<ContextTool>()
+    // The store and search share one SqliteConnection, which is not safe for concurrent
+    // use, and the SDK runs tool calls in parallel. One call at a time.
+    // ponytail: global gate, fine for one local agent; per-connection pooling if throughput matters.
+    .WithRequestFilters(filters => filters.AddCallToolFilter(next => async (request, ct) =>
+    {
+        await toolCallGate.WaitAsync(ct);
+        try { return await next(request, ct); }
+        finally { toolCallGate.Release(); }
+    }));
 
 Log.Information("MCP server ready (session {SessionId})", sessionId);
 

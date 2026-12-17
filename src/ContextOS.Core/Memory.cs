@@ -12,5 +12,6 @@ public record Memory(
     long CreatedAt,
     long? ArchivedAt,
     DateTimeOffset? LastRecalledAt = null,
-    int DecayDays = 90
+    int DecayDays = 90,
+    string? ArchiveReason = null
 );

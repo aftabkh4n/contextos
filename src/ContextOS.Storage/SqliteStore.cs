@@ -73,6 +73,8 @@ public sealed class SqliteStore : IMemoryStore, IAsyncDisposable
             await ApplyAsync(Migrations.V3, 4, ct);
         if (version < 5)
             await ApplyRepairV4Async(ct);
+        if (version < 6)
+            await ApplyAsync(Migrations.V6ArchiveReason, 6, ct);
     }
 
     // Version 5 restores rows that the broken v0.2.0 decay pass archived because
@@ -161,15 +163,82 @@ public sealed class SqliteStore : IMemoryStore, IAsyncDisposable
         int decayDays = 90,
         CancellationToken ct = default)
     {
+        float[]? embedding = await EmbedAsync(content, ct);
+        return await InsertMemoryAsync(null, workspaceId, type, content, source, tags, importance, decayDays, embedding, ct);
+    }
+
+    /// <summary>
+    /// Inserts a new memory and archives <paramref name="oldId"/> with reason
+    /// <see cref="ArchiveReasons.Superseded"/> in one transaction. The old memory must be
+    /// active and belong to <paramref name="workspaceId"/>; otherwise nothing is kept and null
+    /// is returned. Any failure rolls back both changes.
+    /// </summary>
+    public async Task<Memory?> ReplaceMemoryAsync(
+        string oldId,
+        string workspaceId,
+        string type,
+        string content,
+        string? tags = null,
+        double importance = 0.5,
+        int decayDays = 90,
+        CancellationToken ct = default)
+    {
+        // Embed outside the transaction so the write lock is held only for the two statements.
+        float[]? embedding = await EmbedAsync(content, ct);
+
+        using var tx = _conn.BeginTransaction();
+        try
+        {
+            Memory created = await InsertMemoryAsync(
+                tx, workspaceId, type, content, null, tags, importance, decayDays, embedding, ct);
+
+            using var cmd = _conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                UPDATE memories SET archived_at = @now, archive_reason = @reason
+                WHERE id = @oldId AND workspace_id = @workspaceId AND archived_at IS NULL
+                """;
+            cmd.Parameters.AddWithValue("@now", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            cmd.Parameters.AddWithValue("@reason", ArchiveReasons.Superseded);
+            cmd.Parameters.AddWithValue("@oldId", oldId);
+            cmd.Parameters.AddWithValue("@workspaceId", workspaceId);
+            if (await cmd.ExecuteNonQueryAsync(ct) != 1)
+            {
+                // Archived or replaced since the caller checked it.
+                tx.Rollback();
+                return null;
+            }
+
+            tx.Commit();
+            return created;
+        }
+        catch
+        {
+            tx.Rollback();
+            throw;
+        }
+    }
+
+    private async Task<float[]?> EmbedAsync(string content, CancellationToken ct) =>
+        _embeddings is not null ? await _embeddings.EmbedAsync(content, ct) : null;
+
+    private async Task<Memory> InsertMemoryAsync(
+        SqliteTransaction? tx,
+        string workspaceId,
+        string type,
+        string content,
+        string? source,
+        string? tags,
+        double importance,
+        int decayDays,
+        float[]? embedding,
+        CancellationToken ct)
+    {
         string id = UlidHelper.NewUlid();
         long createdAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-        // Compute embedding before the INSERT so we can store it in one round-trip.
-        float[]? embedding = _embeddings is not null
-            ? await _embeddings.EmbedAsync(content, ct)
-            : null;
-
         using var cmd = _conn.CreateCommand();
+        cmd.Transaction = tx;
         cmd.CommandText = """
             INSERT INTO memories (id, workspace_id, type, content, source, tags, importance, created_at, embedding, decay_days)
             VALUES (@id, @workspaceId, @type, @content, @source, @tags, @importance, @createdAt, @embedding, @decayDays)
@@ -196,7 +265,7 @@ public sealed class SqliteStore : IMemoryStore, IAsyncDisposable
         using var cmd = _conn.CreateCommand();
         cmd.CommandText = """
             SELECT id, workspace_id, type, content, source, tags, importance, created_at, archived_at,
-                   last_recalled_at, decay_days
+                   last_recalled_at, decay_days, archive_reason
             FROM memories WHERE id = @id
             """;
         cmd.Parameters.AddWithValue("@id", id);
@@ -216,7 +285,7 @@ public sealed class SqliteStore : IMemoryStore, IAsyncDisposable
         using var cmd = _conn.CreateCommand();
         cmd.CommandText = """
             SELECT id, workspace_id, type, content, source, tags, importance, created_at, archived_at,
-                   last_recalled_at, decay_days
+                   last_recalled_at, decay_days, archive_reason
             FROM memories
             WHERE workspace_id = @workspaceId
               AND (@type IS NULL OR type = @type)
@@ -244,7 +313,7 @@ public sealed class SqliteStore : IMemoryStore, IAsyncDisposable
         using var cmd = _conn.CreateCommand();
         cmd.CommandText = """
             SELECT id, workspace_id, type, content, source, tags, importance, created_at, archived_at,
-                   last_recalled_at, decay_days
+                   last_recalled_at, decay_days, archive_reason
             FROM memories
             WHERE archived_at IS NULL
             """;
@@ -257,13 +326,14 @@ public sealed class SqliteStore : IMemoryStore, IAsyncDisposable
     }
 
     /// <inheritdoc/>
-    public async Task ArchiveManyAsync(IReadOnlyList<string> ids, CancellationToken ct = default)
+    public async Task ArchiveManyAsync(IReadOnlyList<string> ids, string reason, CancellationToken ct = default)
     {
         if (ids.Count == 0) return;
 
         string placeholders = string.Join(", ", ids.Select((_, i) => $"@id{i}"));
         using var cmd = _conn.CreateCommand();
-        cmd.CommandText = $"UPDATE memories SET archived_at = @now WHERE id IN ({placeholders})";
+        cmd.CommandText = $"UPDATE memories SET archived_at = @now, archive_reason = @reason WHERE id IN ({placeholders})";
+        cmd.Parameters.AddWithValue("@reason", reason);
         cmd.Parameters.AddWithValue("@now", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         for (int i = 0; i < ids.Count; i++)
             cmd.Parameters.AddWithValue($"@id{i}", ids[i]);
@@ -412,7 +482,8 @@ public sealed class SqliteStore : IMemoryStore, IAsyncDisposable
             r.GetInt64(7),
             r.IsDBNull(8) ? null : r.GetInt64(8),
             r.IsDBNull(9) ? null : DateTimeOffset.Parse(r.GetString(9), null, System.Globalization.DateTimeStyles.RoundtripKind),
-            r.GetInt32(10));
+            r.GetInt32(10),
+            r.IsDBNull(11) ? null : r.GetString(11));
 
     private async Task RunAsync(string sql, CancellationToken ct)
     {

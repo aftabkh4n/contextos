@@ -143,6 +143,7 @@ public sealed class McpIntegrationTests : IAsyncLifetime
 
         Assert.Contains("remember", names);
         Assert.Contains("recall", names);
+        Assert.Contains("forget", names);
     }
 
     [Fact]
@@ -220,7 +221,7 @@ public sealed class McpIntegrationTests : IAsyncLifetime
         using JsonDocument response = await SendRequestAsync("tools/list", new { });
 
         JsonElement tools = response.RootElement.GetProperty("result").GetProperty("tools");
-        Assert.Equal(4, tools.GetArrayLength());
+        Assert.Equal(5, tools.GetArrayLength());
         foreach (JsonElement tool in tools.EnumerateArray())
         {
             string name = tool.GetProperty("name").GetString()!;
@@ -235,6 +236,79 @@ public sealed class McpIntegrationTests : IAsyncLifetime
                     $"{name}.{param.Name}: missing or too short description");
             }
         }
+    }
+
+    [Fact]
+    public async Task Forget_Twice_SecondErrorTellsAgentItIsAlreadyArchived()
+    {
+        await DoInitHandshakeAsync();
+
+        using JsonDocument rem = await CallToolAsync("remember", new { content = "rate limit is 100 per minute" });
+        string id = ToolPayloadId(rem);
+
+        using JsonDocument first = await CallToolAsync("forget", new { id });
+        Assert.False(IsError(first.RootElement.GetProperty("result")));
+
+        using JsonDocument second = await CallToolAsync("forget", new { id });
+        JsonElement result = second.RootElement.GetProperty("result");
+        Assert.True(IsError(result));
+        Assert.Contains("already archived", result.GetProperty("content")[0].GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public async Task ParallelCalls_DuringSupersede_AllSucceed()
+    {
+        await DoInitHandshakeAsync();
+
+        using JsonDocument rem = await CallToolAsync("remember", new { content = "deploy target is staging-eu" });
+        string oldId = ToolPayloadId(rem);
+
+        // Send a burst without waiting, the way a client issues parallel tool calls.
+        var ids = new List<int>();
+        async Task SendAsync(string tool, object arguments)
+        {
+            int id = _nextId++;
+            ids.Add(id);
+            string json = JsonSerializer.Serialize(new
+            {
+                jsonrpc = "2.0", id, method = "tools/call", @params = new { name = tool, arguments }
+            });
+            await _stdin!.WriteLineAsync(json);
+        }
+
+        await SendAsync("remember", new { content = "deploy target is prod-eu", supersedes = oldId });
+        for (int i = 0; i < 30; i++)
+        {
+            await SendAsync("recall", new { query = "deploy target", k = 3 });
+            await SendAsync("remember", new { content = $"parallel note {i}" });
+        }
+        await _stdin!.FlushAsync();
+
+        var failures = new List<string>();
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        int seen = 0;
+        while (seen < ids.Count)
+        {
+            string? line = await _stdout!.ReadLineAsync(cts.Token);
+            Assert.NotNull(line);
+            using JsonDocument doc = JsonDocument.Parse(line);
+            if (!doc.RootElement.TryGetProperty("id", out JsonElement idEl) || !ids.Contains(idEl.GetInt32()))
+                continue;
+            seen++;
+            JsonElement result = doc.RootElement.GetProperty("result");
+            if (IsError(result))
+                failures.Add(result.ToString());
+        }
+
+        Assert.Empty(failures);
+    }
+
+    private static string ToolPayloadId(JsonDocument response)
+    {
+        string text = response.RootElement.GetProperty("result")
+            .GetProperty("content")[0].GetProperty("text").GetString()!;
+        using JsonDocument payload = JsonDocument.Parse(text);
+        return payload.RootElement.GetProperty("id").GetString()!;
     }
 
     [Fact]

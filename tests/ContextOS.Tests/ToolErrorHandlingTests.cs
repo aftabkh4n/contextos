@@ -42,8 +42,9 @@ public sealed class ToolErrorHandlingTests
             FakeWs,
             NullLogger<RememberTool>.Instance);
 
-        // Validation errors must pass through as ArgumentException so the
-        // MCP SDK converts them to isError responses with the original message.
+        // Validation errors pass through as ArgumentException, which the MCP SDK
+        // turns into an isError response with a generic message. Only McpException
+        // messages reach the agent (see ForgetTool.LoadActiveAsync).
         await Assert.ThrowsAsync<ArgumentException>(() => tool.RememberAsync("", "note"));
     }
 
@@ -119,6 +120,11 @@ public sealed class ToolErrorHandlingTests
             int decayDays = 90, CancellationToken ct = default)
             => throw new InvalidOperationException("Simulated DB failure.");
 
+        public Task<Memory?> ReplaceMemoryAsync(string oldId, string workspaceId, string type,
+            string content, string? tags = null, double importance = 0.5, int decayDays = 90,
+            CancellationToken ct = default)
+            => throw new InvalidOperationException("Simulated DB failure.");
+
         public Task<Memory?> GetMemoryByIdAsync(string id, CancellationToken ct = default)
             => Task.FromResult<Memory?>(null);
 
@@ -142,7 +148,7 @@ public sealed class ToolErrorHandlingTests
         public Task<IReadOnlyList<Memory>> ListAllActiveMemoriesAsync(CancellationToken ct = default)
             => Task.FromResult<IReadOnlyList<Memory>>(Array.Empty<Memory>());
 
-        public Task ArchiveManyAsync(IReadOnlyList<string> ids, CancellationToken ct = default)
+        public Task ArchiveManyAsync(IReadOnlyList<string> ids, string reason, CancellationToken ct = default)
             => Task.CompletedTask;
     }
 
