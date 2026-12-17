@@ -111,6 +111,96 @@ public sealed class ForgetTests : IAsyncLifetime
         Assert.DoesNotContain("Simulated", ex.Message, StringComparison.OrdinalIgnoreCase);
         Assert.NotEmpty(ex.Message);
     }
+
+    // -------------------------------------------------------------------------
+    // remember with supersedes
+    // -------------------------------------------------------------------------
+
+    private RememberTool MakeRemember() =>
+        new(_store, new WorkspaceContext(Ws, "/test/forget"), NullLogger<RememberTool>.Instance);
+
+    private async Task<int> CountAllAsync() =>
+        (await _store.ListMemoriesAsync(Ws, new MemoryFilter(IncludeArchived: true, Limit: 1000))).Count;
+
+    [Fact]
+    public async Task Remember_WithSupersedes_StoresNewAndArchivesOldAsSuperseded()
+    {
+        Memory old = await _store.AddMemoryAsync(Ws, MemoryTypes.Decision, "rate limit is 100 per minute");
+
+        string result = await MakeRemember().RememberAsync(
+            "rate limit is 200 per minute", MemoryTypes.Decision, supersedes: old.Id);
+
+        using JsonDocument doc = JsonDocument.Parse(result);
+        string newId = doc.RootElement.GetProperty("id").GetString()!;
+        Assert.Contains($"(replaces {old.Id})", doc.RootElement.GetProperty("message").GetString());
+
+        Memory? oldRow = await _store.GetMemoryByIdAsync(old.Id);
+        Assert.Equal(ArchiveReasons.Superseded, oldRow!.ArchiveReason);
+        Assert.NotNull(oldRow.ArchivedAt);
+        Memory? newRow = await _store.GetMemoryByIdAsync(newId);
+        Assert.Null(newRow!.ArchivedAt);
+
+        string blob = await HydrationBuilder.BuildAsync(_store, Ws, "forget-ws", null);
+        Assert.Contains("200 per minute", blob);
+        Assert.DoesNotContain("100 per minute", blob);
+    }
+
+    [Fact]
+    public async Task Remember_SupersedesUnknownId_StoresNothing()
+    {
+        int before = await CountAllAsync();
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            MakeRemember().RememberAsync("new fact", supersedes: "01NOTAREALID"));
+
+        Assert.Equal(before, await CountAllAsync());
+    }
+
+    [Fact]
+    public async Task Remember_SupersedesArchivedId_StoresNothing()
+    {
+        Memory old = await _store.AddMemoryAsync(Ws, MemoryTypes.Note, "old fact");
+        await MakeForget().ForgetAsync(old.Id);
+        int before = await CountAllAsync();
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            MakeRemember().RememberAsync("new fact", supersedes: old.Id));
+
+        Assert.Equal(before, await CountAllAsync());
+    }
+
+    [Fact]
+    public async Task ReplaceMemory_OldIdAlreadyArchived_RollsBack()
+    {
+        Memory old = await _store.AddMemoryAsync(Ws, MemoryTypes.Note, "old fact");
+        await _store.ArchiveManyAsync([old.Id], ArchiveReasons.Forgotten);
+        int before = await CountAllAsync();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _store.ReplaceMemoryAsync(old.Id, Ws, MemoryTypes.Note, "new fact"));
+
+        Assert.Equal(before, await CountAllAsync());
+    }
+
+    [Fact]
+    public async Task Remember_ArchiveFailsInsideTransaction_KeepsNeither()
+    {
+        Memory old = await _store.AddMemoryAsync(Ws, MemoryTypes.Decision, "rate limit is 100 per minute");
+        await FailArchivesAsync();
+        int before = await CountAllAsync();
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            MakeRemember().RememberAsync("rate limit is 200 per minute", supersedes: old.Id));
+
+        Assert.DoesNotContain("Simulated", ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(before, await CountAllAsync());
+        Memory? oldRow = await _store.GetMemoryByIdAsync(old.Id);
+        Assert.Null(oldRow!.ArchivedAt);
+
+        using var cmd = _store.Connection.CreateCommand();
+        cmd.CommandText = "SELECT count(*) FROM memories_fts WHERE memories_fts MATCH '200'";
+        Assert.Equal(0L, (long)(await cmd.ExecuteScalarAsync())!);
+    }
 }
 
 // -------------------------------------------------------------------------

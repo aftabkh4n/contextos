@@ -163,15 +163,77 @@ public sealed class SqliteStore : IMemoryStore, IAsyncDisposable
         int decayDays = 90,
         CancellationToken ct = default)
     {
+        float[]? embedding = await EmbedAsync(content, ct);
+        return await InsertMemoryAsync(null, workspaceId, type, content, source, tags, importance, decayDays, embedding, ct);
+    }
+
+    /// <summary>
+    /// Inserts a new memory and archives <paramref name="oldId"/> with reason
+    /// <see cref="ArchiveReasons.Superseded"/> in one transaction. The old memory must be
+    /// active and belong to <paramref name="workspaceId"/>; otherwise nothing is kept and
+    /// <see cref="InvalidOperationException"/> is thrown. Any failure rolls back both changes.
+    /// </summary>
+    public async Task<Memory> ReplaceMemoryAsync(
+        string oldId,
+        string workspaceId,
+        string type,
+        string content,
+        string? tags = null,
+        double importance = 0.5,
+        CancellationToken ct = default)
+    {
+        // Embed outside the transaction so the write lock is held only for the two statements.
+        float[]? embedding = await EmbedAsync(content, ct);
+
+        using var tx = _conn.BeginTransaction();
+        try
+        {
+            Memory created = await InsertMemoryAsync(
+                tx, workspaceId, type, content, null, tags, importance, 90, embedding, ct);
+
+            using var cmd = _conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                UPDATE memories SET archived_at = @now, archive_reason = @reason
+                WHERE id = @oldId AND workspace_id = @workspaceId AND archived_at IS NULL
+                """;
+            cmd.Parameters.AddWithValue("@now", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            cmd.Parameters.AddWithValue("@reason", ArchiveReasons.Superseded);
+            cmd.Parameters.AddWithValue("@oldId", oldId);
+            cmd.Parameters.AddWithValue("@workspaceId", workspaceId);
+            if (await cmd.ExecuteNonQueryAsync(ct) != 1)
+                throw new InvalidOperationException($"Memory {oldId} is no longer active.");
+
+            tx.Commit();
+            return created;
+        }
+        catch
+        {
+            tx.Rollback();
+            throw;
+        }
+    }
+
+    private async Task<float[]?> EmbedAsync(string content, CancellationToken ct) =>
+        _embeddings is not null ? await _embeddings.EmbedAsync(content, ct) : null;
+
+    private async Task<Memory> InsertMemoryAsync(
+        SqliteTransaction? tx,
+        string workspaceId,
+        string type,
+        string content,
+        string? source,
+        string? tags,
+        double importance,
+        int decayDays,
+        float[]? embedding,
+        CancellationToken ct)
+    {
         string id = UlidHelper.NewUlid();
         long createdAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-        // Compute embedding before the INSERT so we can store it in one round-trip.
-        float[]? embedding = _embeddings is not null
-            ? await _embeddings.EmbedAsync(content, ct)
-            : null;
-
         using var cmd = _conn.CreateCommand();
+        cmd.Transaction = tx;
         cmd.CommandText = """
             INSERT INTO memories (id, workspace_id, type, content, source, tags, importance, created_at, embedding, decay_days)
             VALUES (@id, @workspaceId, @type, @content, @source, @tags, @importance, @createdAt, @embedding, @decayDays)

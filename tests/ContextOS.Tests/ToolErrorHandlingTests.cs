@@ -119,6 +119,10 @@ public sealed class ToolErrorHandlingTests
             int decayDays = 90, CancellationToken ct = default)
             => throw new InvalidOperationException("Simulated DB failure.");
 
+        public Task<Memory> ReplaceMemoryAsync(string oldId, string workspaceId, string type,
+            string content, string? tags = null, double importance = 0.5, CancellationToken ct = default)
+            => throw new InvalidOperationException("Simulated DB failure.");
+
         public Task<Memory?> GetMemoryByIdAsync(string id, CancellationToken ct = default)
             => Task.FromResult<Memory?>(null);
 

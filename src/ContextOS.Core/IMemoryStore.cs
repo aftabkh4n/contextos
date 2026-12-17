@@ -14,6 +14,20 @@ public interface IMemoryStore
         int decayDays = 90,
         CancellationToken ct = default);
 
+    /// <summary>
+    /// Inserts a new memory and archives <paramref name="oldId"/> as superseded in one
+    /// transaction. Throws <see cref="InvalidOperationException"/> and keeps neither change
+    /// when the old memory is not active in <paramref name="workspaceId"/>.
+    /// </summary>
+    Task<Memory> ReplaceMemoryAsync(
+        string oldId,
+        string workspaceId,
+        string type,
+        string content,
+        string? tags = null,
+        double importance = 0.5,
+        CancellationToken ct = default);
+
     /// <summary>Returns the memory with <paramref name="id"/>, or null if not found.</summary>
     Task<Memory?> GetMemoryByIdAsync(string id, CancellationToken ct = default);
 

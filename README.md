@@ -14,10 +14,13 @@ When Claude Code opens a workspace, ContextOS injects a context summary into
 the MCP `initialize` handshake. The agent receives your recent commits, open
 todos, and top decisions before any user message. No tool call required.
 
-Three MCP tools are always available:
+Five MCP tools are always available:
 
-- **remember** -- store a memory (decision, note, gotcha, or todo).
+- **remember** -- store a memory (decision, note, gotcha, or todo). Pass
+  `supersedes` with an older memory's id to replace it in one step.
+- **remember_skill** -- store a repeatable procedure as steps and an outcome.
 - **recall** -- search memories by hybrid semantic and keyword search.
+- **forget** -- archive a memory that is wrong or outdated.
 - **context** -- assemble a full workspace summary on demand.
 
 Storage is local SQLite, one file per workspace under `~/.contextos/`.
@@ -205,6 +208,13 @@ Then try storing a memory:
 
 Close Claude Code, reopen it in the same directory, and ask again. The
 decision comes back automatically.
+
+When a fact changes, ask the agent to replace the old memory:
+
+> "We moved to Postgres. Update the stored decision about SQLite."
+
+The agent finds the old memory with recall and stores the new one with
+`supersedes`. The old one is archived, so it stops showing up.
 
 ---
 

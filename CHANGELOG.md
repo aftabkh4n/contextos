@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Added
+- `forget` tool. It archives a memory that is wrong or outdated, so recall,
+  `context` and session start stop showing it. The row stays in the local
+  database. Unknown ids, ids from another workspace and already archived
+  ids return a clear error.
+- `remember` takes an optional `supersedes` id. The new memory is stored
+  and the old one archived in one SQLite transaction, so a failure keeps
+  neither change.
+- Memories now record why they were archived (`archive_reason`: decayed,
+  forgotten or superseded). Memories archived before this release keep an
+  empty reason. The database moves to schema version 6.
+
+### Changed
+- The tools/list response grows from 2,971 to 3,795 bytes (about 200 more
+  tokens per session) for the new tool and parameter.
+
 ---
 
 ## v0.2.5 -- 2026-11-10
