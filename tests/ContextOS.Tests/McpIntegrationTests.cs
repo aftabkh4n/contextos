@@ -143,6 +143,7 @@ public sealed class McpIntegrationTests : IAsyncLifetime
 
         Assert.Contains("remember", names);
         Assert.Contains("recall", names);
+        Assert.Contains("forget", names);
     }
 
     [Fact]
@@ -220,7 +221,7 @@ public sealed class McpIntegrationTests : IAsyncLifetime
         using JsonDocument response = await SendRequestAsync("tools/list", new { });
 
         JsonElement tools = response.RootElement.GetProperty("result").GetProperty("tools");
-        Assert.Equal(4, tools.GetArrayLength());
+        Assert.Equal(5, tools.GetArrayLength());
         foreach (JsonElement tool in tools.EnumerateArray())
         {
             string name = tool.GetProperty("name").GetString()!;

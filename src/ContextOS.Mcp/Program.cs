@@ -216,6 +216,7 @@ builder.Services.AddMcpServer(options =>
     .WithStdioServerTransport()
     .WithTools<RememberTool>()
     .WithTools<RememberSkillTool>()
+    .WithTools<ForgetTool>()
     .WithTools<RecallTool>()
     .WithTools<ContextTool>();
 

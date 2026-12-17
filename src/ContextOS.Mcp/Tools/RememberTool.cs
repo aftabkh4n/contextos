@@ -56,6 +56,6 @@ public sealed class RememberTool(IMemoryStore store, WorkspaceContext ws, ILogge
         }
     }
 
-    private static string ContentFingerprint(string s) =>
+    internal static string ContentFingerprint(string s) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(s)))[..8].ToLowerInvariant();
 }
