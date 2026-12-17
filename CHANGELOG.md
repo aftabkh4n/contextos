@@ -14,6 +14,13 @@
   forgotten or superseded). Memories archived before this release keep an
   empty reason. The database moves to schema version 6.
 
+### Fixed
+- Tool calls now run one at a time. The store and search share one SQLite
+  connection, and parallel calls from the client could fail with "Execute
+  requires the command to have a transaction object". In a burst of 61
+  parallel calls, one call failed in each of 3 runs before this change and
+  none after.
+
 ### Changed
 - The tools/list response grows from 2,971 to 3,795 bytes (about 200 more
   tokens per session) for the new tool and parameter.

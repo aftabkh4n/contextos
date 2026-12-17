@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Text.Json;
 using ContextOS.Core;
 using Microsoft.Extensions.Logging;
+using ModelContextProtocol;
 using ModelContextProtocol.Server;
 
 namespace ContextOS.Mcp.Tools;
@@ -40,21 +41,22 @@ public sealed class ForgetTool(IMemoryStore store, WorkspaceContext ws, ILogger<
 
     /// <summary>
     /// Returns the active memory <paramref name="id"/> in <paramref name="workspaceId"/>.
-    /// Throws <see cref="ArgumentException"/> when the id is blank, unknown, from another
-    /// workspace, or already archived.
+    /// Throws <see cref="McpException"/> when the id is blank, unknown, from another
+    /// workspace, or already archived. The SDK passes an McpException message to the
+    /// agent; other exception messages are replaced with a generic one.
     /// </summary>
     internal static async Task<Memory> LoadActiveAsync(
         IMemoryStore store, string workspaceId, string id, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(id))
-            throw new ArgumentException("id must not be empty.");
+            throw new McpException("id must not be empty.");
 
         Memory? memory = await store.GetMemoryByIdAsync(id, ct);
         // Same message for "unknown" and "other workspace": do not reveal other workspaces' ids.
         if (memory is null || memory.WorkspaceId != workspaceId)
-            throw new ArgumentException($"No memory with id {id} in this workspace.");
+            throw new McpException($"No memory with id {id} in this workspace.");
         if (memory.ArchivedAt is not null)
-            throw new ArgumentException($"Memory {id} is already archived.");
+            throw new McpException($"Memory {id} is already archived.");
         return memory;
     }
 }

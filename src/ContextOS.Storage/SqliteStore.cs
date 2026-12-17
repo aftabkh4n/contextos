@@ -170,16 +170,17 @@ public sealed class SqliteStore : IMemoryStore, IAsyncDisposable
     /// <summary>
     /// Inserts a new memory and archives <paramref name="oldId"/> with reason
     /// <see cref="ArchiveReasons.Superseded"/> in one transaction. The old memory must be
-    /// active and belong to <paramref name="workspaceId"/>; otherwise nothing is kept and
-    /// <see cref="InvalidOperationException"/> is thrown. Any failure rolls back both changes.
+    /// active and belong to <paramref name="workspaceId"/>; otherwise nothing is kept and null
+    /// is returned. Any failure rolls back both changes.
     /// </summary>
-    public async Task<Memory> ReplaceMemoryAsync(
+    public async Task<Memory?> ReplaceMemoryAsync(
         string oldId,
         string workspaceId,
         string type,
         string content,
         string? tags = null,
         double importance = 0.5,
+        int decayDays = 90,
         CancellationToken ct = default)
     {
         // Embed outside the transaction so the write lock is held only for the two statements.
@@ -189,7 +190,7 @@ public sealed class SqliteStore : IMemoryStore, IAsyncDisposable
         try
         {
             Memory created = await InsertMemoryAsync(
-                tx, workspaceId, type, content, null, tags, importance, 90, embedding, ct);
+                tx, workspaceId, type, content, null, tags, importance, decayDays, embedding, ct);
 
             using var cmd = _conn.CreateCommand();
             cmd.Transaction = tx;
@@ -202,7 +203,11 @@ public sealed class SqliteStore : IMemoryStore, IAsyncDisposable
             cmd.Parameters.AddWithValue("@oldId", oldId);
             cmd.Parameters.AddWithValue("@workspaceId", workspaceId);
             if (await cmd.ExecuteNonQueryAsync(ct) != 1)
-                throw new InvalidOperationException($"Memory {oldId} is no longer active.");
+            {
+                // Archived or replaced since the caller checked it.
+                tx.Rollback();
+                return null;
+            }
 
             tx.Commit();
             return created;

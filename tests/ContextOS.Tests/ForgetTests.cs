@@ -5,6 +5,7 @@ using ContextOS.Mcp;
 using ContextOS.Mcp.Tools;
 using ContextOS.Retrieval;
 using ContextOS.Storage;
+using ModelContextProtocol;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ContextOS.Tests;
@@ -62,38 +63,38 @@ public sealed class ForgetTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Forget_UnknownId_ThrowsArgumentException()
+    public async Task Forget_UnknownId_ThrowsMcpException()
     {
-        await Assert.ThrowsAsync<ArgumentException>(() => MakeForget().ForgetAsync("01NOTAREALID"));
+        await Assert.ThrowsAsync<McpException>(() => MakeForget().ForgetAsync("01NOTAREALID"));
     }
 
     [Theory]
     [InlineData("")]
     [InlineData("  ")]
-    public async Task Forget_BlankId_ThrowsArgumentException(string id)
+    public async Task Forget_BlankId_ThrowsMcpException(string id)
     {
-        await Assert.ThrowsAsync<ArgumentException>(() => MakeForget().ForgetAsync(id));
+        await Assert.ThrowsAsync<McpException>(() => MakeForget().ForgetAsync(id));
     }
 
     [Fact]
-    public async Task Forget_AlreadyArchived_ThrowsArgumentException()
+    public async Task Forget_AlreadyArchived_ThrowsMcpException()
     {
         Memory m = await _store.AddMemoryAsync(Ws, MemoryTypes.Note, "something");
         await MakeForget().ForgetAsync(m.Id);
 
-        var ex = await Assert.ThrowsAsync<ArgumentException>(() => MakeForget().ForgetAsync(m.Id));
+        var ex = await Assert.ThrowsAsync<McpException>(() => MakeForget().ForgetAsync(m.Id));
         Assert.Contains("already archived", ex.Message);
     }
 
     [Fact]
-    public async Task Forget_OtherWorkspace_ThrowsArgumentException()
+    public async Task Forget_OtherWorkspace_ThrowsMcpException()
     {
         await _store.UpsertWorkspaceAsync(
             new Workspace("ws-other", "/test/other", "other", null,
                 DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
         Memory other = await _store.AddMemoryAsync("ws-other", MemoryTypes.Note, "belongs elsewhere");
 
-        await Assert.ThrowsAsync<ArgumentException>(() => MakeForget().ForgetAsync(other.Id));
+        await Assert.ThrowsAsync<McpException>(() => MakeForget().ForgetAsync(other.Id));
 
         Memory? row = await _store.GetMemoryByIdAsync(other.Id);
         Assert.NotNull(row);
@@ -150,7 +151,7 @@ public sealed class ForgetTests : IAsyncLifetime
     {
         int before = await CountAllAsync();
 
-        await Assert.ThrowsAsync<ArgumentException>(() =>
+        await Assert.ThrowsAsync<McpException>(() =>
             MakeRemember().RememberAsync("new fact", supersedes: "01NOTAREALID"));
 
         Assert.Equal(before, await CountAllAsync());
@@ -163,23 +164,36 @@ public sealed class ForgetTests : IAsyncLifetime
         await MakeForget().ForgetAsync(old.Id);
         int before = await CountAllAsync();
 
-        await Assert.ThrowsAsync<ArgumentException>(() =>
+        await Assert.ThrowsAsync<McpException>(() =>
             MakeRemember().RememberAsync("new fact", supersedes: old.Id));
 
         Assert.Equal(before, await CountAllAsync());
     }
 
     [Fact]
-    public async Task ReplaceMemory_OldIdAlreadyArchived_RollsBack()
+    public async Task ReplaceMemory_OldIdAlreadyArchived_ReturnsNullAndRollsBack()
     {
         Memory old = await _store.AddMemoryAsync(Ws, MemoryTypes.Note, "old fact");
         await _store.ArchiveManyAsync([old.Id], ArchiveReasons.Forgotten);
         int before = await CountAllAsync();
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            _store.ReplaceMemoryAsync(old.Id, Ws, MemoryTypes.Note, "new fact"));
+        Memory? created = await _store.ReplaceMemoryAsync(old.Id, Ws, MemoryTypes.Note, "new fact");
 
+        Assert.Null(created);
         Assert.Equal(before, await CountAllAsync());
+    }
+
+    [Fact]
+    public async Task Remember_SupersedesSkill_KeepsNoDecay()
+    {
+        Memory old = await _store.AddMemoryAsync(Ws, MemoryTypes.Skill, "Skill: deploy v1", decayDays: 0);
+
+        string result = await MakeRemember().RememberAsync(
+            "Skill: deploy v2", MemoryTypes.Skill, supersedes: old.Id);
+
+        using JsonDocument doc = JsonDocument.Parse(result);
+        Memory? created = await _store.GetMemoryByIdAsync(doc.RootElement.GetProperty("id").GetString()!);
+        Assert.Equal(0, created!.DecayDays);
     }
 
     [Fact]

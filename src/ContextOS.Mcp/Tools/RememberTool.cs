@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using ContextOS.Core;
 using Microsoft.Extensions.Logging;
+using ModelContextProtocol;
 using ModelContextProtocol.Server;
 
 namespace ContextOS.Mcp.Tools;
@@ -30,17 +31,20 @@ public sealed class RememberTool(IMemoryStore store, WorkspaceContext ws, ILogge
             throw new ArgumentException($"type must be one of: note, decision, gotcha, todo, skill. Got: {type}");
         if (importance < 0.0 || importance > 1.0)
             throw new ArgumentException($"importance must be between 0.0 and 1.0. Got: {importance}");
-        if (supersedes is not null)
-            await ForgetTool.LoadActiveAsync(store, ws.WorkspaceId, supersedes, ct);
+        Memory? old = supersedes is null
+            ? null
+            : await ForgetTool.LoadActiveAsync(store, ws.WorkspaceId, supersedes, ct);
 
         var sw = System.Diagnostics.Stopwatch.StartNew();
         try
         {
-            Memory memory = supersedes is null
+            // The replacement keeps the old row's decay setting, so a replaced skill still never decays.
+            Memory memory = old is null
                 ? await store.AddMemoryAsync(
                     ws.WorkspaceId, type, content, tags: tags, importance: importance, ct: ct)
                 : await store.ReplaceMemoryAsync(
-                    supersedes, ws.WorkspaceId, type, content, tags, importance, ct);
+                      old.Id, ws.WorkspaceId, type, content, tags, importance, old.DecayDays, ct)
+                  ?? throw new McpException($"Memory {old.Id} is no longer active. Recall again and retry.");
 
             logger.LogInformation(
                 "remember: id={Id} type={Type} supersedes={Supersedes} length={Length} hash={Hash} elapsed={ElapsedMs}ms",
@@ -50,7 +54,7 @@ public sealed class RememberTool(IMemoryStore store, WorkspaceContext ws, ILogge
             string replaces = supersedes is null ? "" : $" (replaces {supersedes})";
             return JsonSerializer.Serialize(new { id = memory.Id, message = $"Remembered: {preview}{replaces}" });
         }
-        catch (ArgumentException)
+        catch (Exception ex) when (ex is ArgumentException or McpException)
         {
             throw;
         }
